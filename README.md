@@ -1,4 +1,4 @@
-# HIMS (Hospital Information Management System)
+# Draft
 
 Next.js modular monolith MVP focused on the **Doctor module**, with PostgreSQL, Keycloak (OIDC via Auth.js), and Kafka outbox events.
 
@@ -34,7 +34,7 @@ npx playwright test
 
 ## Roles & Keycloak administration
 
-HIMS authorization is driven by **realm roles** in the `hims` realm:
+Draft authorization is driven by **realm roles** in the `hims` realm:
 `DOCTOR`, `NURSE`, `ADMIN`, `PHARMACIST`, `LAB_TECH`. The app requests the
 `roles` scope and merges role claims from the profile/userinfo, access
 token, and ID token (`realm_access.roles`, `resource_access.*.roles`, flat
@@ -50,7 +50,7 @@ logout (below), so there is no SSO loop.
 2. **Assign roles** → search by role name (e.g. `DOCTOR`) and assign it.
    Realm roles appear without a client chip. The `account` (`view-profile`,
    `manage-account`, …), `broker`, and `realm-management` entries are
-   built-in *client* roles — assigning them grants nothing in HIMS. This is
+   built-in *client* roles — assigning them grants nothing in Draft. This is
    the most common setup mistake: the dialog's first page is full of client
    roles, so always search for the role name.
 3. The user must **sign out and sign in again** — roles are frozen into the
