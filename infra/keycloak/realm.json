@@ -1,0 +1,198 @@
+{
+  "realm": "hims",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": false,
+  "editUsernameAllowed": false,
+  "roles": {
+    "realm": [
+      { "name": "DOCTOR", "description": "Attending physician" },
+      { "name": "NURSE", "description": "Nursing staff" },
+      { "name": "ADMIN", "description": "Hospital administrator" },
+      { "name": "RECEPTIONIST", "description": "Front desk staff" },
+      { "name": "PHARMACIST", "description": "Pharmacy staff" },
+      { "name": "LAB_TECH", "description": "Diagnostics lab" }
+    ]
+  },
+  "clientScopes": [
+    {
+      "name": "roles",
+      "protocol": "openid-connect",
+      "protocolMappers": [
+        {
+          "name": "realm roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "foo",
+            "introspection.token.claim": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "claim.name": "realm_access.roles",
+            "jsonType.label": "String",
+            "multivalued": "true"
+          }
+        },
+        {
+          "name": "client roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-client-role-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "foo",
+            "introspection.token.claim": "true",
+            "access.token.claim": "true",
+            "id.token.claim": "true",
+            "userinfo.token.claim": "true",
+            "claim.name": "resource_access.${client_id}.roles",
+            "jsonType.label": "String",
+            "multivalued": "true"
+          }
+        },
+        {
+          "name": "audience resolve",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-resolve-mapper",
+          "consentRequired": false,
+          "config": {
+            "introspection.token.claim": "true",
+            "access.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "hims-app",
+      "name": "HIMS Web Application",
+      "enabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "hims-app-secret-change-in-prod",
+      "redirectUris": [
+        "http://localhost:3000/*",
+        "http://127.0.0.1:3000/*"
+      ],
+      "webOrigins": ["+"],
+      "publicClient": false,
+      "protocol": "openid-connect",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": true,
+      "defaultClientScopes": [
+        "web-origins",
+        "acr",
+        "profile",
+        "roles",
+        "email"
+      ],
+      "attributes": {
+        "post.logout.redirect.uris": "http://localhost:3000/login##http://127.0.0.1:3000/login"
+      }
+    }
+  ],
+  "users": [
+    {
+      "username": "doctor",
+      "email": "doctor@hims.local",
+      "firstName": "Arun",
+      "lastName": "Sharma",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "doctor",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["DOCTOR"]
+    },
+    {
+      "username": "nurse",
+      "email": "nurse@hims.local",
+      "firstName": "Priya",
+      "lastName": "Nair",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "nurse",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["NURSE"]
+    },
+    {
+      "username": "admin",
+      "email": "admin@hims.local",
+      "firstName": "Ravi",
+      "lastName": "Kumar",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "admin",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["ADMIN"]
+    },
+    {
+      "username": "reception",
+      "email": "reception@hims.local",
+      "firstName": "Meera",
+      "lastName": "Rajan",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "reception",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["RECEPTIONIST"]
+    },
+    {
+      "username": "pharmacist",
+      "email": "pharmacist@hims.local",
+      "firstName": "Vikram",
+      "lastName": "Das",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "pharmacist",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["PHARMACIST"]
+    },
+    {
+      "username": "labtech",
+      "email": "labtech@hims.local",
+      "firstName": "Sana",
+      "lastName": "Fatima",
+      "enabled": true,
+      "emailVerified": true,
+      "credentials": [
+        {
+          "type": "password",
+          "value": "labtech",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["LAB_TECH"]
+    }
+  ]
+}

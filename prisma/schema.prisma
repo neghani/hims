@@ -1,0 +1,395 @@
+// HIMS — modular monolith schema (grouped by bounded context)
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Core: Employees ─────────────────────────────────────────────
+
+enum StaffRole {
+  DOCTOR
+  NURSE
+  ADMIN
+  RECEPTIONIST
+  PHARMACIST
+  LAB_TECH
+}
+
+model Employee {
+  id             String    @id @default(cuid())
+  keycloakSub    String    @unique @map("keycloak_sub")
+  email          String    @unique
+  firstName      String    @map("first_name")
+  lastName       String    @map("last_name")
+  role           StaffRole
+  departmentId   String?   @map("department_id")
+  department     Department? @relation(fields: [departmentId], references: [id])
+  qualification  String?
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+
+  appointmentsAsDoctor Appointment[] @relation("DoctorAppointments")
+  admissionsAsDoctor   Admission[]   @relation("AttendingDoctor")
+  appointmentsBooked      Appointment[]  @relation("AppointmentBookedBy")
+  appointmentsCancelledBy Appointment[]  @relation("AppointmentCancelledBy")
+  prescriptionsAsDoctor   Prescription[] @relation("PrescribingDoctor")
+  prescriptionsDispensed  Prescription[] @relation("DispensedBy")
+  labOrdersOrdered        LabOrder[]     @relation("OrderedBy")
+  labResultsUploaded      LabResult[]    @relation("UploadedBy")
+
+  @@map("employees")
+}
+
+// ─── Core: Hospitals ─────────────────────────────────────────────
+
+model Hospital {
+  id        String   @id @default(cuid())
+  name      String
+  code      String   @unique
+  address   String?
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  departments Department[]
+  wards       Ward[]
+
+  @@map("hospitals")
+}
+
+model Department {
+  id         String   @id @default(cuid())
+  hospitalId String   @map("hospital_id")
+  hospital   Hospital @relation(fields: [hospitalId], references: [id])
+  name       String
+  code       String
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  employees Employee[]
+  wards     Ward[]
+
+  @@unique([hospitalId, code])
+  @@map("departments")
+}
+
+enum BedStatus {
+  AVAILABLE
+  OCCUPIED
+  UNDER_MAINTENANCE
+}
+
+model Ward {
+  id           String     @id @default(cuid())
+  hospitalId   String     @map("hospital_id")
+  hospital     Hospital   @relation(fields: [hospitalId], references: [id])
+  departmentId String?    @map("department_id")
+  department   Department? @relation(fields: [departmentId], references: [id])
+  name         String
+  code         String
+  createdAt    DateTime   @default(now()) @map("created_at")
+  updatedAt    DateTime   @updatedAt @map("updated_at")
+
+  beds       Bed[]
+  admissions Admission[]
+
+  @@unique([hospitalId, code])
+  @@map("wards")
+}
+
+model Bed {
+  id        String    @id @default(cuid())
+  wardId    String    @map("ward_id")
+  ward      Ward      @relation(fields: [wardId], references: [id])
+  label     String
+  status    BedStatus @default(AVAILABLE)
+  createdAt DateTime  @default(now()) @map("created_at")
+  updatedAt DateTime  @updatedAt @map("updated_at")
+
+  admissions Admission[]
+
+  @@unique([wardId, label])
+  @@map("beds")
+}
+
+// ─── Core: Patients ──────────────────────────────────────────────
+
+model Patient {
+  id          String   @id @default(cuid())
+  mrn         String   @unique
+  firstName   String   @map("first_name")
+  lastName    String   @map("last_name")
+  dateOfBirth DateTime @map("date_of_birth")
+  gender      String?
+  phone       String?
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  appointments Appointment[]
+  admissions   Admission[]
+  vitals       VitalRecord[]
+  scores       ClinicalScore[]
+  prescriptions Prescription[]
+  labOrders     LabOrder[]
+  labResults    LabResult[] @relation("PatientLabResults")
+
+  @@map("patients")
+}
+
+enum AdmissionStatus {
+  ADMITTED
+  DISCHARGED
+  TRANSFERRED
+}
+
+model Admission {
+  id                String          @id @default(cuid())
+  patientId         String          @map("patient_id")
+  patient           Patient         @relation(fields: [patientId], references: [id])
+  attendingDoctorId String          @map("attending_doctor_id")
+  attendingDoctor   Employee        @relation("AttendingDoctor", fields: [attendingDoctorId], references: [id])
+  wardId            String          @map("ward_id")
+  ward              Ward            @relation(fields: [wardId], references: [id])
+  bedId             String          @map("bed_id")
+  bed               Bed             @relation(fields: [bedId], references: [id])
+  admittedAt        DateTime        @default(now()) @map("admitted_at")
+  dischargedAt      DateTime?       @map("discharged_at")
+  status            AdmissionStatus @default(ADMITTED)
+  treatmentPlan     String?         @map("treatment_plan")
+  createdAt         DateTime        @default(now()) @map("created_at")
+  updatedAt         DateTime        @updatedAt @map("updated_at")
+
+  @@map("admissions")
+}
+
+// ─── Clinical: Appointments ──────────────────────────────────────
+
+enum AppointmentStatus {
+  SCHEDULED
+  CHECKED_IN
+  IN_CONSULTATION
+  COMPLETED
+  CANCELLED
+  NO_SHOW
+}
+
+model Appointment {
+  id           String            @id @default(cuid())
+  patientId    String            @map("patient_id")
+  patient      Patient           @relation(fields: [patientId], references: [id])
+  doctorId     String            @map("doctor_id")
+  doctor       Employee          @relation("DoctorAppointments", fields: [doctorId], references: [id])
+  scheduledAt  DateTime          @map("scheduled_at")
+  status       AppointmentStatus @default(SCHEDULED)
+  reason       String?
+  queueOrder   Int?              @map("queue_order")
+  checkedInAt  DateTime?         @map("checked_in_at")
+  startedAt    DateTime?         @map("started_at")
+  completedAt  DateTime?         @map("completed_at")
+  cancelledAt  DateTime?         @map("cancelled_at")
+  cancelReason String?           @map("cancel_reason")
+  cancelledById String?          @map("cancelled_by_id")
+  cancelledBy  Employee?         @relation("AppointmentCancelledBy", fields: [cancelledById], references: [id])
+  bookedById   String?           @map("booked_by_id")
+  bookedBy     Employee?         @relation("AppointmentBookedBy", fields: [bookedById], references: [id])
+  createdAt    DateTime          @default(now()) @map("created_at")
+  updatedAt    DateTime          @updatedAt @map("updated_at")
+
+  followUps FollowUp[]
+  prescriptions Prescription[]
+  labOrders     LabOrder[]
+
+  @@index([doctorId, scheduledAt])
+  @@index([doctorId, status])
+  @@map("appointments")
+}
+
+model FollowUp {
+  id               String      @id @default(cuid())
+  appointmentId    String      @map("appointment_id")
+  appointment      Appointment @relation(fields: [appointmentId], references: [id])
+  patientId        String      @map("patient_id")
+  doctorId         String      @map("doctor_id")
+  followUpAt       DateTime    @map("follow_up_at")
+  reason           String?
+  reminderLeadDays Int         @default(1) @map("reminder_lead_days")
+  createdAt        DateTime    @default(now()) @map("created_at")
+
+  @@index([doctorId, followUpAt])
+  @@map("follow_ups")
+}
+
+// ─── Clinical: Scores ────────────────────────────────────────────
+
+enum ScoreType {
+  NEWS2
+  GCS
+  SOFA
+}
+
+model VitalRecord {
+  id               String   @id @default(cuid())
+  patientId        String   @map("patient_id")
+  patient          Patient  @relation(fields: [patientId], references: [id])
+  recordedById     String?  @map("recorded_by_id")
+  respiratoryRate  Int?     @map("respiratory_rate")
+  spo2             Float?
+  supplementalO2   Boolean  @default(false) @map("supplemental_o2")
+  temperature      Float?
+  systolicBp       Int?     @map("systolic_bp")
+  heartRate        Int?     @map("heart_rate")
+  consciousness    String?
+  gcsEye           Int?     @map("gcs_eye")
+  gcsVerbal        Int?     @map("gcs_verbal")
+  gcsMotor         Int?     @map("gcs_motor")
+  pao2FiO2         Float?   @map("pao2_fio2")
+  platelets        Float?
+  bilirubin        Float?
+  mapScore         Float?   @map("map_score")
+  gcsSofa          Int?     @map("gcs_sofa")
+  creatinine       Float?
+  urineOutput      Float?   @map("urine_output")
+  vasopressors     Boolean  @default(false)
+  recordedAt       DateTime @default(now()) @map("recorded_at")
+  createdAt        DateTime @default(now()) @map("created_at")
+
+  scores ClinicalScore[]
+
+  @@index([patientId, recordedAt])
+  @@map("vital_records")
+}
+
+model ClinicalScore {
+  id            String    @id @default(cuid())
+  patientId     String    @map("patient_id")
+  patient       Patient   @relation(fields: [patientId], references: [id])
+  vitalRecordId String    @map("vital_record_id")
+  vitalRecord   VitalRecord @relation(fields: [vitalRecordId], references: [id])
+  scoreType     ScoreType @map("score_type")
+  totalScore    Int       @map("total_score")
+  subscores     Json?
+  isDeteriorating Boolean @default(false) @map("is_deteriorating")
+  calculatedAt  DateTime  @default(now()) @map("calculated_at")
+
+  @@index([patientId, scoreType, calculatedAt])
+  @@map("clinical_scores")
+}
+
+// ─── Pharmacy ────────────────────────────────────────────────────
+
+enum PrescriptionStatus {
+  ISSUED
+  DISPENSED
+  CANCELLED
+}
+
+model Drug {
+  id        String   @id @default(cuid())
+  code      String   @unique
+  name      String
+  form      String?
+  strength  String?
+  createdAt DateTime @default(now()) @map("created_at")
+
+  prescriptions Prescription[]
+
+  @@map("drugs")
+}
+
+model Prescription {
+  id            String             @id @default(cuid())
+  appointmentId String?            @map("appointment_id")
+  appointment   Appointment?       @relation(fields: [appointmentId], references: [id])
+  patientId     String             @map("patient_id")
+  patient       Patient            @relation(fields: [patientId], references: [id])
+  doctorId      String             @map("doctor_id")
+  doctor        Employee           @relation("PrescribingDoctor", fields: [doctorId], references: [id])
+  drugId        String             @map("drug_id")
+  drug          Drug               @relation(fields: [drugId], references: [id])
+  dosage        String
+  frequency     String
+  durationDays  Int                @map("duration_days")
+  instructions  String?
+  status        PrescriptionStatus @default(ISSUED)
+  issuedAt      DateTime           @default(now()) @map("issued_at")
+  dispensedAt   DateTime?          @map("dispensed_at")
+  dispensedById String?            @map("dispensed_by_id")
+  dispensedBy   Employee?          @relation("DispensedBy", fields: [dispensedById], references: [id])
+  createdAt     DateTime           @default(now()) @map("created_at")
+  updatedAt     DateTime           @updatedAt @map("updated_at")
+
+  @@index([patientId, issuedAt])
+  @@index([status, issuedAt])
+  @@map("prescriptions")
+}
+
+// ─── Diagnostics: Lab orders and results ─────────────────────────
+
+enum LabOrderStatus {
+  ORDERED
+  RESULT_UPLOADED
+  CANCELLED
+}
+
+model LabOrder {
+  id            String         @id @default(cuid())
+  patientId     String         @map("patient_id")
+  patient       Patient        @relation(fields: [patientId], references: [id])
+  appointmentId String?        @map("appointment_id")
+  appointment   Appointment?   @relation(fields: [appointmentId], references: [id])
+  orderedById   String         @map("ordered_by_id")
+  orderedBy     Employee       @relation("OrderedBy", fields: [orderedById], references: [id])
+  testCode      String         @map("test_code")
+  testName      String         @map("test_name")
+  notes         String?
+  status        LabOrderStatus @default(ORDERED)
+  orderedAt     DateTime       @default(now()) @map("ordered_at")
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+
+  results LabResult[]
+
+  @@index([patientId, orderedAt])
+  @@index([status, orderedAt])
+  @@map("lab_orders")
+}
+
+model LabResult {
+  id           String   @id @default(cuid())
+  labOrderId   String   @map("lab_order_id")
+  labOrder     LabOrder @relation(fields: [labOrderId], references: [id])
+  patientId    String   @map("patient_id")
+  patient      Patient  @relation("PatientLabResults", fields: [patientId], references: [id])
+  uploadedById String   @map("uploaded_by_id")
+  uploadedBy   Employee @relation("UploadedBy", fields: [uploadedById], references: [id])
+  fileName     String   @map("file_name")
+  mimeType     String   @map("mime_type")
+  sizeBytes    Int      @map("size_bytes")
+  storageKey   String   @map("storage_key")
+  summary      String?
+  uploadedAt   DateTime @default(now()) @map("uploaded_at")
+
+  @@index([labOrderId])
+  @@index([patientId, uploadedAt])
+  @@map("lab_results")
+}
+
+// ─── Events: Outbox ──────────────────────────────────────────────
+
+model OutboxEvent {
+  id          String    @id @default(cuid())
+  topic       String
+  partitionKey String   @map("partition_key")
+  eventType   String    @map("event_type")
+  payload     Json
+  schemaVersion String  @default("1") @map("schema_version")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  publishedAt DateTime? @map("published_at")
+
+  @@index([publishedAt, createdAt])
+  @@map("outbox_events")
+}

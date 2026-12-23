@@ -1,36 +1,88 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# HIMS (Hospital Information Management System)
 
-## Getting Started
+Next.js modular monolith MVP focused on the **Doctor module**, with PostgreSQL, Keycloak (OIDC via Auth.js), and Kafka outbox events.
 
-First, run the development server:
+## Quick start (Docker)
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.example .env
+docker compose up --build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+- App: http://localhost:3000
+- Keycloak admin: http://localhost:8080/admin (admin / admin) — use **HTTP**, not HTTPS (local dev disables `ssl_required` via `keycloak-bootstrap`)
+- Demo doctor: `doctor` / `doctor` at login → Keycloak
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Local development
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+cp .env.example .env
+docker compose up postgres kafka keycloak -d
+npm install --legacy-peer-deps
+npx prisma migrate deploy
+npm run db:seed
+npm run dev
+# optional: npm run worker
+```
 
-## Learn More
+## Tests
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+npm test
+npx playwright test
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Roles & Keycloak administration
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+HIMS authorization is driven by **realm roles** in the `hims` realm:
+`DOCTOR`, `NURSE`, `ADMIN`, `PHARMACIST`, `LAB_TECH`. The app requests the
+`roles` scope and merges role claims from the profile/userinfo, access
+token, and ID token (`realm_access.roles`, `resource_access.*.roles`, flat
+`roles`). No role claim = an authenticated session with no module access:
+middleware blocks every module and lands on `/unauthorized` (demo email
+fallback is off by default; see `.env.example`). Keeping the session —
+instead of denying sign-in — preserves the ID token needed for pure
+logout (below), so there is no SSO loop.
 
-## Deploy on Vercel
+**Assigning a role to a user (Keycloak admin UI)**
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+1. Select realm **hims** (top-left) → **Users** → pick the user → **Role mappings**.
+2. **Assign roles** → search by role name (e.g. `DOCTOR`) and assign it.
+   Realm roles appear without a client chip. The `account` (`view-profile`,
+   `manage-account`, …), `broker`, and `realm-management` entries are
+   built-in *client* roles — assigning them grants nothing in HIMS. This is
+   the most common setup mistake: the dialog's first page is full of client
+   roles, so always search for the role name.
+3. The user must **sign out and sign in again** — roles are frozen into the
+   session token at login, so a newly assigned role has no effect on an
+   existing session. Sign-out is a *pure* logout: it ends both the Auth.js
+   session and the Keycloak SSO session (OIDC end-session with the stored
+   ID token as `id_token_hint`), so the next sign-in always shows the
+   Keycloak form and can use a different user.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Seed users (`doctor`/`nurse`/`admin`) already carry the matching realm role
+from `infra/keycloak/realm.json`.
+
+**Converging a running Keycloak**
+
+`realm.json` is imported only on an empty Keycloak database, so editing it
+does nothing to an existing deployment. The `keycloak-bootstrap` compose
+service runs `infra/keycloak/bootstrap.mjs` on every `docker compose up`
+and idempotently ensures: `sslRequired=NONE`, the realm roles above,
+`roles` as a default scope of `hims-app`, the built-in `roles` scope
+mappers emitting roles into access token **and** ID token **and** userinfo
+(Keycloak ships with id/userinfo disabled), and the seed users with their
+role mappings. It can also be run directly against a local Keycloak:
+
+```bash
+node infra/keycloak/bootstrap.mjs   # KC_URL=http://localhost:8080 by default
+```
+
+Set `AUTH_DEBUG_ROLES=true` on the app to log which token each resolved
+role came from (sign-in troubleshooting).
+
+## Architecture
+
+- `src/modules/*` — bounded contexts (clinical, core, events, security)
+- Server Actions + Route Handlers for mutations/reads
+- `src/worker/outbox-relay.ts` — publishes `outbox_events` to Kafka topics (`hims.*.v1`)

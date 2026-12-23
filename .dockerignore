@@ -1,0 +1,17 @@
+node_modules
+.next
+.git
+.env
+.env.*
+!.env.example
+coverage
+playwright-report
+test-results
+*.md
+.cursor
+.agents
+.claude
+.windsurf
+skills-lock.json
+Dockerfile
+docker-compose.ymluploads

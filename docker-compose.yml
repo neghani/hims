@@ -1,0 +1,163 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: hims
+      POSTGRES_PASSWORD: hims
+      POSTGRES_DB: hims
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init-databases.sql:/docker-entrypoint-initdb.d/01-init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hims -d hims"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  kafka:
+    # Bitnami tags (e.g. bitnami/kafka:3.9) are no longer published on Docker Hub; use Apache's official KRaft image.
+    image: apache/kafka:3.9.1
+    hostname: kafka
+    ports:
+      - "9092:9092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://kafka:9092,CONTROLLER://kafka:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:9092 >/dev/null 2>&1 || exit 1",
+        ]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 40s
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0.7
+    command: start-dev --import-realm
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: hims
+      KC_DB_PASSWORD: hims
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: admin
+      KC_HOSTNAME: localhost
+      KC_HOSTNAME_PORT: 8080
+      KC_HOSTNAME_STRICT: "false"
+      KC_HOSTNAME_STRICT_HTTPS: "false"
+      KC_HTTP_ENABLED: "true"
+    volumes:
+      - ./infra/keycloak/realm.json:/opt/keycloak/data/import/realm.json
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 60s
+
+  # Converges the live realm (roles, seed users+mappings, roles-scope
+  # mappers, sslRequired) — realm.json import alone never updates an
+  # existing Keycloak volume. See infra/keycloak/bootstrap.mjs.
+  keycloak-bootstrap:
+    image: node:22-alpine
+    depends_on:
+      keycloak:
+        condition: service_healthy
+    environment:
+      KC_URL: http://keycloak:8080
+      KC_ADMIN_USERNAME: admin
+      KC_ADMIN_PASSWORD: admin
+    volumes:
+      - ./infra/keycloak/bootstrap.mjs:/bootstrap.mjs:ro
+    command: ["node", "/bootstrap.mjs"]
+    restart: "no"
+
+  migrate:
+    build:
+      context: .
+      target: deps
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://hims:hims@postgres:5432/hims?schema=public
+    command: sh -c "npx prisma migrate deploy && npx prisma db seed"
+    restart: "no"
+
+  app:
+    build:
+      context: .
+      target: runner
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      keycloak-bootstrap:
+        condition: service_completed_successfully
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      AUTH_SECRET: ${AUTH_SECRET:-dev-auth-secret-min-32-characters-long}
+      AUTH_URL: http://localhost:3000
+      AUTH_TRUST_HOST: "true"
+      AUTH_KEYCLOAK_ID: hims-app
+      AUTH_KEYCLOAK_SECRET: hims-app-secret-change-in-prod
+      AUTH_KEYCLOAK_ISSUER: http://localhost:8080/realms/hims
+      AUTH_KEYCLOAK_ISSUER_INTERNAL: http://keycloak:8080/realms/hims
+      # Off by default: roles must come from Keycloak realm-role claims.
+      # Set AUTH_DEMO_ROLE_FALLBACK=true only as a temporary local debug aid.
+      AUTH_DEMO_ROLE_FALLBACK: "${AUTH_DEMO_ROLE_FALLBACK:-false}"
+      AUTH_DEBUG_ROLES: "${AUTH_DEBUG_ROLES:-false}"
+      DATABASE_URL: postgresql://hims:hims@postgres:5432/hims?schema=public
+      KAFKA_BROKERS: kafka:9092
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - lab_uploads:/app/uploads
+
+  worker:
+    build:
+      context: .
+      target: runner
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://hims:hims@postgres:5432/hims?schema=public
+      KAFKA_BROKERS: kafka:9092
+      OUTBOX_POLL_INTERVAL_MS: "2000"
+      UPLOAD_DIR: /app/uploads
+    command: ["node", "worker/outbox-relay.js"]
+
+volumes:
+  postgres_data:
+  lab_uploads:
